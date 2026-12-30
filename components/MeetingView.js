@@ -12,6 +12,21 @@ const STAGES = [
   { id: 'praise', title: 'ホメ', icon: <Heart size={20} /> }
 ];
 
+function getMeetingRecordTimestamp(storageKey) {
+  if (typeof window === 'undefined') return '';
+
+  const saved = localStorage.getItem(storageKey);
+  if (saved && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(saved)) {
+    return saved;
+  }
+
+  const now = new Date();
+  const pad = (value, length = 2) => String(value).padStart(length, '0');
+  const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
+  localStorage.setItem(storageKey, timestamp);
+  return timestamp;
+}
+
 export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
   const [step, setStep] = useState(0);
   const [items, setItems] = useState([]);
@@ -20,12 +35,15 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState(null);
   const [isFinished, setIsFinished] = useState(false);
+  const [meetingRecordQueued, setMeetingRecordQueued] = useState(false);
   const [showCutIn, setShowCutIn] = useState(true);
   const [saveMessage, setSaveMessage] = useState('');
 
   const meetingNumber = calculateMeetingCount(meetingOffset);
   const nextGoalDate = getMeetingDates(meetingNumber + 1).startDate;
   const draftKey = `famtalk_goal_draft_${user}_${meetingNumber}`;
+  const meetingRecordKey = `famtalk_meeting_record_${user}_${meetingNumber}`;
+  const [meetingRecordAt] = useState(() => getMeetingRecordTimestamp(meetingRecordKey));
   const nextGoalsLoaded = useRef(false);
 
   const getMeetingPeriod = useCallback((number) => {
@@ -33,12 +51,7 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
     const startD = new Date(startDate);
     const endD = new Date(endDate);
     
-    const formatDate = (d) => {
-      const month = d.getMonth() + 1;
-      const date = d.getDate();
-      const dayOfWeek = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
-      return `${month}/${date}(${dayOfWeek})`;
-    };
+    const formatDate = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
     
     return `${formatDate(startD)} 〜 ${formatDate(endD)}`;
   }, []);
@@ -113,6 +126,11 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
   }, [fetchData]);
 
   const handleUpdateAnswer = async (id, answer, isGoal = false) => {
+    if (isGoal) {
+      setGoals(prev => prev.map(goal => goal.id === id ? { ...goal, answer } : goal));
+    } else {
+      setItems(prev => prev.map(item => item.id === id ? { ...item, answer } : item));
+    }
     setSavingId(id);
     try {
       const { response, queued } = await requestWithOfflineQueue('/api/answer', {
@@ -122,15 +140,11 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
       });
       if (!queued && !response?.ok) throw new Error('回答の保存に失敗しました');
       setSaveMessage(queued ? '通信復旧後に回答を送信します' : '保存しました');
-      if (isGoal) {
-        setGoals(prev => prev.map(g => g.id === id ? { ...g, answer } : g));
-      } else {
-        setItems(prev => prev.map(item => item.id === id ? { ...item, answer } : item));
-      }
       return queued;
     } catch (error) {
       console.error(error);
-      return false;
+      setSaveMessage('回答の保存に失敗しました。再度お試しください');
+      return null;
     } finally {
       setTimeout(() => setSavingId(null), 800);
     }
@@ -179,18 +193,53 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
 
   const handleSaveAllGoals = async () => {
     const validGoals = nextGoals.filter(g => g.content.trim() !== '');
-    if (validGoals.length === 0) {
-      setIsFinished(true);
-      return;
-    }
-    
     setLoading(true);
     try {
-      await Promise.all(validGoals.map((goal) => saveNextGoal(nextGoals.indexOf(goal))));
+      if (validGoals.length > 0) {
+        await Promise.all(validGoals.map((goal) => saveNextGoal(nextGoals.indexOf(goal))));
+      }
+
+      const previousDate = new Date(startDate);
+      previousDate.setDate(previousDate.getDate() - 1);
+      const previousDateString = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, '0')}-${String(previousDate.getDate()).padStart(2, '0')}`;
+      const reviewedGoals = goals
+        .filter(goal => goal.date === startDate || goal.date === previousDateString)
+        .map(goal => ({
+          content: goal.content,
+          from: goal.from || '',
+          answer: goal.answer || '',
+        }));
+      const meetingItems = items.map(item => ({
+        type: item.type,
+        content: item.content,
+        from: item.from || '',
+        to: item.to || '',
+        answer: item.answer || '',
+      }));
+      const nextGoalContents = nextGoals
+        .map(goal => goal.content.trim())
+        .filter(Boolean);
+
+      const { response, queued } = await requestWithOfflineQueue('/api/meeting-record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          meetingNumber,
+          recordedAt: meetingRecordAt,
+          startDate,
+          endDate,
+          reviewedGoals,
+          items: meetingItems,
+          nextGoals: nextGoalContents,
+        }),
+      });
+      if (!queued && !response?.ok) throw new Error('家族会議記録の保存に失敗しました');
+      localStorage.removeItem(meetingRecordKey);
+      setMeetingRecordQueued(queued);
       setIsFinished(true);
     } catch (error) {
       console.error(error);
-      alert('目標の保存に失敗しました');
+      alert(error.message || '家族会議記録の保存に失敗しました');
     } finally {
       setLoading(false);
     }
@@ -246,6 +295,9 @@ export default function MeetingView({ onBack, user, meetingOffset = 0 }) {
             <PartyPopper size={40} />
           </div>
           <h2 style={{ fontSize: '28px', fontWeight: 800, marginBottom: '16px' }}>会議お疲れ様でした！</h2>
+          <p style={{ fontSize: '14px', color: 'var(--text-light)', marginBottom: '12px' }}>
+            第{meetingNumber}回の記録は{meetingRecordQueued ? '通信復旧後にNotionへ保存します' : 'Notionに保存しました'}。
+          </p>
           <p style={{ fontSize: '20px', fontWeight: 700, color: 'var(--primary)', marginBottom: '48px' }}>
             来週も一緒に頑張ろう！
           </p>
@@ -567,7 +619,7 @@ const ItemCard = memo(({ item, onUpdate, savingId }) => {
 
   const handleBlur = async () => {
     const queued = await onUpdate(item.id, answer);
-    if (!queued) localStorage.removeItem(draftKey);
+    if (queued === false) localStorage.removeItem(draftKey);
   };
 
   return (

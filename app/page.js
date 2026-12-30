@@ -4,6 +4,7 @@ import UserSelection from '@/components/UserSelection';
 import QuickPost from '@/components/QuickPost';
 import MeetingView from '@/components/MeetingView';
 import Settings from '@/components/Settings';
+import YearEndMeetingView from '@/components/YearEndMeetingView';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Target, Settings as SettingsIcon, LogOut, Loader2 } from 'lucide-react';
 import { calculateMeetingCount, getMeetingDates } from '@/lib/dateUtils';
@@ -11,6 +12,7 @@ import { calculateMeetingCount, getMeetingDates } from '@/lib/dateUtils';
 export default function Home() {
   const [user, setUser] = useState(null);
   const [isMeetingMode, setIsMeetingMode] = useState(false);
+  const [isYearEndMeetingMode, setIsYearEndMeetingMode] = useState(false);
   const [prevMeetingMode, setPrevMeetingMode] = useState(false);
   const [devMode, setDevMode] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -18,7 +20,6 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [isConfigLoaded, setIsConfigLoaded] = useState(false);
   const [meetingOffset, setMeetingOffset] = useState(0);
-  const [meetingDay, setMeetingDay] = useState(0);
 
   const fetchGoal = useCallback(async () => {
     try {
@@ -36,12 +37,10 @@ export default function Home() {
     // Load config from LocalStorage
     const savedUser = localStorage.getItem('famtalk_user');
     const savedDevMode = localStorage.getItem('famtalk_dev_mode');
-    const savedMeetingDay = localStorage.getItem('famtalk_meeting_day');
 
     Promise.resolve().then(() => {
       if (savedUser) setUser(savedUser);
       if (savedDevMode === 'true') setDevMode(true);
-      if (savedMeetingDay !== null) setMeetingDay(Number(savedMeetingDay));
       setIsConfigLoaded(true);
       fetchGoal();
     });
@@ -53,12 +52,6 @@ export default function Home() {
       localStorage.setItem('famtalk_dev_mode', devMode);
     }
   }, [devMode, isConfigLoaded]);
-
-  useEffect(() => {
-    if (isConfigLoaded) {
-      localStorage.setItem('famtalk_meeting_day', String(meetingDay));
-    }
-  }, [meetingDay, isConfigLoaded]);
 
   // 会議終了後に目標を再取得
   useEffect(() => {
@@ -82,15 +75,12 @@ export default function Home() {
     setUser(null);
   };
 
-  const today = new Date().getDay();
-  const isMeetingOpen = devMode || today === meetingDay;
-
   const formatPeriodStr = (offset) => {
     const num = calculateMeetingCount(offset);
     const { startDate, endDate } = getMeetingDates(num);
     const startD = new Date(startDate);
     const endD = new Date(endDate);
-    const formatDate = (d) => `${d.getMonth() + 1}/${d.getDate()}(${['日', '月', '火', '水', '木', '金', '土'][d.getDay()]})`;
+    const formatDate = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
     return `第${num}回: ${formatDate(startD)} 〜 ${formatDate(endD)}`;
   };
 
@@ -112,6 +102,12 @@ export default function Home() {
           <MeetingView onBack={() => setIsMeetingMode(false)} user={user} meetingOffset={meetingOffset} />
         </motion.div>
       </AnimatePresence>
+    );
+  }
+
+  if (isYearEndMeetingMode) {
+    return (
+      <YearEndMeetingView onBack={() => setIsYearEndMeetingMode(false)} />
     );
   }
 
@@ -202,13 +198,10 @@ export default function Home() {
         
         <div className="glass-card" style={{ padding: '24px', background: 'white', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           
-          {/* 今週の会議 (Primary Action) */}
+          {/* 通常の家族会議 */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-dark)' }}>今週の会議</span>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--primary)', background: 'var(--primary-light)', padding: '2px 8px', borderRadius: '8px' }}>
-                {today === meetingDay ? '本日開催日！' : `${['日', '月', '火', '水', '木', '金', '土'][meetingDay]}曜日開催`}
-              </span>
+              <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-dark)' }}>第{calculateMeetingCount(0)}回 家族会議</span>
             </div>
             <button 
               className="btn btn-primary" 
@@ -218,9 +211,7 @@ export default function Home() {
                 borderRadius: '16px', 
                 fontSize: '17px', 
                 fontWeight: 800,
-                background: today === meetingDay 
-                  ? 'linear-gradient(135deg, var(--primary), #ec407a)' 
-                  : 'linear-gradient(135deg, #8e24aa, var(--primary))',
+                background: 'linear-gradient(135deg, var(--primary), #ec407a)',
                 boxShadow: '0 8px 25px rgba(233, 30, 99, 0.25)',
                 display: 'flex',
                 flexDirection: 'column',
@@ -233,13 +224,30 @@ export default function Home() {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>家族会議をはじめる 🚀</span>
+                <span>第{calculateMeetingCount(0)}回をはじめる 🚀</span>
               </div>
               <span style={{ fontSize: '12px', opacity: 0.9, fontWeight: 500 }}>
                 {formatPeriodStr(0)}
               </span>
             </button>
           </div>
+
+          <button
+            className="btn"
+            style={{
+              width: '100%',
+              padding: '16px',
+              borderRadius: '16px',
+              fontSize: '15px',
+              fontWeight: 800,
+              background: 'linear-gradient(135deg, #ffb74d, #f57c00)',
+              color: 'white',
+              boxShadow: '0 8px 25px rgba(245, 124, 0, 0.2)',
+            }}
+            onClick={() => setIsYearEndMeetingMode(true)}
+          >
+            年末家族会議をはじめる 🎉
+          </button>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '4px' }}>
             {/* 前回の会議 */}
@@ -313,8 +321,6 @@ export default function Home() {
             user={user}
             devMode={devMode}
             setDevMode={setDevMode}
-            meetingDay={meetingDay}
-            setMeetingDay={setMeetingDay}
           />
         )}
       </AnimatePresence>
